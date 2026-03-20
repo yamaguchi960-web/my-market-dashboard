@@ -3,52 +3,56 @@ import yfinance as yf
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-# ページ設定（ブラウザのタブ名など）
-st.set_page_config(page_title="Global Market Dashboard", layout="wide")
+# 1. ページ設定
+st.set_page_config(page_title="Macro Analysis Dashboard", layout="wide")
+st.title("📊 マクロ経済指標分析ダッシュボード")
 
-st.title("📈 証券アナリスト視点：グローバル・マーケット・ダッシュボード")
-st.sidebar.header("設定")
+# 2. サイドバーの設定（プルダウン）
+st.sidebar.header("分析設定")
+period = st.sidebar.selectbox("表示期間", ["3mo", "6mo", "1y", "2y", "5y"], index=1)
 
-# サイドバーで期間を選択できるようにする
-period = st.sidebar.selectbox("表示期間", ["1mo", "3mo", "6mo", "1y"], index=1)
+# 比較したい経済指標の辞書
+macro_indicators = {
+    "米10年債利回り (US10Y)": "^TNX",
+    "ドル円 (USD/JPY)": "USDJPY=X",
+    "恐怖指数 (VIX)": "^VIX",
+    "ゴールド (Gold)": "GC=F",
+    "原油 (Crude Oil)": "CL=F",
+    "日経平均 (Nikkei225)": "^N225"
+}
 
-# 1. データのダウンロード
-tickers = {"S&P 500": "^GSPC", "Nikkei 225": "^N225", "USD/JPY": "USDJPY=X", "US 10Y Yield": "^TNX"}
+# プルダウンで指標を選択
+selected_label = st.sidebar.selectbox("比較する経済指標を選択", list(macro_indicators.keys()))
+selected_ticker = macro_indicators[selected_label]
 
-@st.cache_data # データをキャッシュして高速化（SE的な工夫）
-def load_data(p):
-    data = yf.download(list(tickers.values()), period=p)['Close'].dropna()
-    return data
+# 3. データのダウンロード
+@st.cache_data
+def load_market_data(p, ticker):
+    # S&P500（基準）と選択された指標をダウンロード
+    target_tickers = ["^GSPC", ticker]
+    df = yf.download(target_tickers, period=p)['Close'].dropna()
+    return df
 
-data = load_data(period)
+df_plot = load_market_data(period, selected_ticker)
 
-# 2. メトリクス（現在の値を上部に表示）
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("S&P 500", f"{data['^GSPC'].iloc[-1]:.1f}")
-col2.metric("Nikkei 225", f"{data['^N225'].iloc[-1]:.1f}")
-col3.metric("USD/JPY", f"{data['USDJPY=X'].iloc[-1]:.2f}")
-col4.metric("US 10Y Yield", f"{data['^TNX'].iloc[-1]:.2f}%")
+# 4. メインチャートの作成（2画面：株価と指標）
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, 
+                    vertical_spacing=0.1, subplot_titles=("S&P 500", selected_label))
 
-# 3. グラフ作成（Plotlyを使用）
-fig = make_subplots(
-    rows=2, cols=2,
-    subplot_titles=("US Stock (S&P500)", "Japan Stock (Nikkei 225)", 
-                    "Currency (USD/JPY)", "US 10Y Yield vs USD/JPY")
-)
+# 上段：S&P 500
+fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot['^GSPC'], name="S&P 500", line=dict(color='cyan')), row=1, col=1)
 
-# 各グラフの追加
-fig.add_trace(go.Scatter(x=data.index, y=data['^GSPC'], name="S&P500"), row=1, col=1)
-fig.add_trace(go.Scatter(x=data.index, y=data['^N225'], name="Nikkei"), row=1, col=2)
-fig.add_trace(go.Scatter(x=data.index, y=data['USDJPY=X'], name="USD/JPY"), row=2, col=1)
+# 下段：選択された経済指標
+fig.add_trace(go.Scatter(x=df_plot.index, y=df_plot[selected_ticker], name=selected_label, line=dict(color='orange')), row=2, col=1)
 
-# 金利差vsドル円
-fig.add_trace(go.Scatter(x=data.index, y=data['^TNX'], name="US10Y"), row=2, col=2)
-fig.add_trace(go.Scatter(x=data.index, y=data['USDJPY=X'], name="USD/JPY (Right)", yaxis='y2', line=dict(dash='dot')), row=2, col=2)
-
-fig.update_layout(height=700, template="plotly_dark", showlegend=False,
-                  yaxis2=dict(overlaying='y', side='right'))
-
-# Streamlitの画面にPlotlyを表示
+fig.update_layout(height=800, template="plotly_dark", showlegend=False)
 st.plotly_chart(fig, use_container_width=True)
 
-st.write("※ 右下の点線はUSD/JPY（右軸）を示しています。金利と為替の相関を確認してください。")
+# 5. 証券アナリスト的ミニ解説（動的表示）
+st.subheader("💡 分析のポイント")
+if "VIX" in selected_label:
+    st.info("VIX指数が20を超えると市場の不安が高まっている兆候、30を超えるとパニック売り（セリングクライマックス）の可能性があります。")
+elif "US10Y" in selected_label:
+    st.info("米10年債利回りの上昇は、一般的にハイテク株（成長株）の割高感を意識させ、株価の重石になる傾向があります。")
+elif "USD/JPY" in selected_label:
+    st.info("円安・ドル高は、日本の輸出企業の利益を押し上げる一方、米国の輸入物価上昇を通じたインフレ圧力になる側面があります。")
